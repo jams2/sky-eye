@@ -193,7 +193,11 @@ export async function decisionsClassify(
       signal: AbortSignal.timeout(cfg.timeoutMs ?? 30_000),
     });
     run.response = await res.text();
-    if (!res.ok) run.error = `HTTP ${res.status}`;
+    if (!res.ok) {
+      // the vendor's error body usually names the problem (bad model id, ...)
+      const detail = run.response.replace(/\s+/g, " ").trim().slice(0, 200);
+      run.error = detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status}`;
+    }
     else
       run.marks = parseDecisionsResponse(
         run.response,

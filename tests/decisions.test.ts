@@ -286,7 +286,7 @@ test("decisionsClassify: HTTP error and missing key degrade to a failed run (no 
   const run = await decisionsClassify({ ...decisionsCfg(), apiKey: "cfg-key" }   as never, withConfig(null), request(),
     async () => new Response("nope", { status: 502 }) as Response);
   assert.equal(run.failed, true);
-  assert.equal(run.error, "HTTP 502");
+  assert.equal(run.error, "HTTP 502: nope");
   const noKey = await decisionsClassify(decisionsCfg()   as never, withConfig({ classifier: decisionsCfg() }), request());
   assert.equal(noKey.failed, true);
   assert.match(noKey.error!, /no api key/);
