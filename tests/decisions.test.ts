@@ -241,6 +241,41 @@ test("decisionsClassify: openai endpoint + bearer auth + array answers", async (
   assert.equal(calls.length, 1);
 });
 
+test("decisionsClassify: typesafe first-party endpoint + top-level answers", async () => {
+  const cfg = loadClassifierConfig(withConfig({ classifier: { builtin: "typesafe", apiKey: "ts-key", criteria: { skim: "quick" } } }))!;
+  assert.equal(cfg.model, "jev-1.14.0");
+  const req = request();
+  const calls: string[] = [];
+  const fakeFetch = async (url: string, init: RequestInit) => {
+    calls.push(url);
+    assert.equal(url, "https://api.typesafe.ai/v1/systemone");
+    assert.equal((init.headers as Record<string, string>).authorization, "Bearer ts-key");
+    const sent = JSON.parse(init.body as string);
+    assert.equal(sent.model, "jev-1.14.0");
+    assert.deepEqual(sent.questions.q0.criteria, { skim: "quick" });
+    return new Response(JSON.stringify({
+      model: "jev-1.14.0",
+      q0: { type: "choice", choice: "skim", confidence: 1 },
+      q1: { type: "choice", choice: "skim", confidence: 1 },
+    }), { status: 200 });
+  };
+  const run = await decisionsClassify(cfg, withConfig(null), req, fakeFetch as typeof fetch);
+  assert.equal(run.failed, false);
+  assert.equal(run.marks.length, 2);
+  assert.equal(calls.length, 1);
+});
+
+test("decisionsClassify: typesafe missing key names TYPESAFE_API_KEY", async () => {
+  const saved = process.env.TYPESAFE_API_KEY;
+  delete process.env.TYPESAFE_API_KEY;
+  try {
+    const run = await decisionsClassify({ builtin: "typesafe", model: "jev-1.14.0" } as never, withConfig(null), request());
+    assert.match(run.error!, /TYPESAFE_API_KEY/);
+  } finally {
+    if (saved !== undefined) process.env.TYPESAFE_API_KEY = saved;
+  }
+});
+
 test("decisionsClassify: openai missing key names OPENAI_API_KEY", async () => {
   const run = await decisionsClassify({ builtin: "openai", model: "gpt-6-luna" } as never, withConfig(null), request());
   assert.equal(run.failed, true);

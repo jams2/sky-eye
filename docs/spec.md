@@ -725,6 +725,13 @@ block and appended to its questions' instructions when present.
   the `state` field, questions are an object keyed `q<N>`. API key:
   `apiKey` → `OPENROUTER_API_KEY` env → llm `defaults` (one OpenRouter key
   serves both tasks). Responses answer at `answers[<qKey>].choice`.
+- **typesafe** (`builtin: "typesafe"`; `model` optional, default
+  `jev-1.14.0`): jev through typesafe's own System One API,
+  `POST {baseUrl:-https://api.typesafe.ai}/v1/systemone`. Same body as
+  OpenRouter (`state`, `questions` with a `criteria` map). API key:
+  `apiKey` → `TYPESAFE_API_KEY` env → llm `defaults`. Answers are keyed by
+  question id at the **top level** (`<qKey>.choice`); the parser also
+  accepts the `answers`-wrapped envelope.
 - **OpenAI** (`builtin: "openai"`; `model` optional, default
   `gpt-6-luna` — the only model it serves today):
   `POST {baseUrl:-https://api.openai.com/v1}/decisions`; the diff is the

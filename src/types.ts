@@ -44,14 +44,15 @@ export type LineMark = {
 
 // classifier pass (spec §16.5) — .sky-eye/config.json → `classifier`.
 // Two backends: the exec hook (`command`) and built-in decision-model
-// backends (`builtin`: OpenRouter's /alpha/decisions, OpenAI's /decisions).
+// backends (`builtin`: OpenRouter's /alpha/decisions, OpenAI's /decisions,
+// typesafe's first-party /v1/systemone).
 // `command` wins when both set.
 export interface ClassifierConfig {
   command?: string; // exec hook — JSON in/out on stdin/stdout
-  builtin?: "openrouter" | "openai"; // decision-model API vendor
-  model?: string; // openrouter: required (e.g. "typesafe/jev-1.14"); openai: default "gpt-6-luna"
-  apiKey?: string; // falls back to OPENROUTER_API_KEY / OPENAI_API_KEY env, then llm defaults
-  baseUrl?: string; // default: https://openrouter.ai/api | https://api.openai.com/v1
+  builtin?: "openrouter" | "openai" | "typesafe"; // decision-model API vendor
+  model?: string; // openrouter: required (e.g. "typesafe/jev-1.14"); openai: default "gpt-6-luna"; typesafe: default "jev-1.14.0"
+  apiKey?: string; // falls back to OPENROUTER_API_KEY / OPENAI_API_KEY / TYPESAFE_API_KEY env, then llm defaults
+  baseUrl?: string; // default: https://openrouter.ai/api | https://api.openai.com/v1 | https://api.typesafe.ai
   instructions?: string; // per-line question instruction override
   criteria?: Record<string, string>; // mark NAME → criteria description; default: rules buckets
   timeoutMs?: number; // default 30_000

@@ -30,11 +30,14 @@ export function loadClassifierConfig(root: string): ClassifierConfig | undefined
     };
   }
   // built-in backends — openrouter needs a model; openai defaults to
-  // gpt-6-luna (the only model its Decisions API serves today)
+  // gpt-6-luna (the only model its Decisions API serves today); typesafe
+  // defaults to the pinned jev-1.14.0
   if (c?.builtin === "openrouter" && typeof c.model === "string" && c.model.trim())
     return { builtin: "openrouter", model: c.model, ...sharedBuiltin(c) };
   if (c?.builtin === "openai")
     return { builtin: "openai", model: (typeof c.model === "string" && c.model.trim()) || "gpt-6-luna", ...sharedBuiltin(c) };
+  if (c?.builtin === "typesafe")
+    return { builtin: "typesafe", model: (typeof c.model === "string" && c.model.trim()) || "jev-1.14.0", ...sharedBuiltin(c) };
   return undefined;
 }
 

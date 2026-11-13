@@ -1,7 +1,8 @@
 // Built-in decision-model classifier backends (spec §16.5): one blocking
 // HTTP request per rebuild to OpenRouter's decision API
 // (`POST {baseUrl}/alpha/decisions`) or OpenAI's Decisions API
-// (`POST {baseUrl}/decisions`). Every changed line becomes one
+// (`POST {baseUrl}/decisions`) or typesafe's own System One API
+// (`POST {baseUrl}/v1/systemone`). Every changed line becomes one
 // `choice` question whose criteria are the configured mark map — keys are
 // the mark NAMES, values their criteria (§16.1). Question keys are
 // generated (q0, q1, …) with a side map back to the line coordinate, so odd
@@ -18,9 +19,14 @@ import type { ClassifierConfig, LineMark } from "./types.ts";
 
 export const DECISIONS_DEFAULT_BASE = "https://openrouter.ai/api";
 export const OPENAI_DECISIONS_DEFAULT_BASE = "https://api.openai.com/v1";
+export const TYPESAFE_DEFAULT_BASE = "https://api.typesafe.ai";
+
+const API_KEY_ENV = { openrouter: "OPENROUTER_API_KEY", openai: "OPENAI_API_KEY", typesafe: "TYPESAFE_API_KEY" } as const;
+const envFor = (cfg: ClassifierConfig) => API_KEY_ENV[cfg.builtin ?? "openrouter"];
 
 // full endpoint per backend — the one place vendor paths live
 export function decisionsUrl(cfg: ClassifierConfig): string {
+  if (cfg.builtin === "typesafe") return `${cfg.baseUrl ?? TYPESAFE_DEFAULT_BASE}/v1/systemone`;
   return cfg.builtin === "openai"
     ? `${cfg.baseUrl ?? OPENAI_DECISIONS_DEFAULT_BASE}/decisions`
     : `${cfg.baseUrl ?? DECISIONS_DEFAULT_BASE}/alpha/decisions`;
@@ -37,12 +43,11 @@ const DEFAULT_INSTRUCTIONS =
   "Which attention mark does this changed line of a code review diff deserve?";
 
 // apiKey resolution (§16.1): classifier key, then the vendor's env var
-// (OPENROUTER_API_KEY / OPENAI_API_KEY), then the chapter analyser's
+// (OPENROUTER_API_KEY / OPENAI_API_KEY / TYPESAFE_API_KEY), then the chapter analyser's
 // `defaults` — one key serves both the analyser and the classifier
 export function resolveApiKey(cfg: ClassifierConfig, root: string): string | undefined {
   if (cfg.apiKey?.trim()) return cfg.apiKey.trim();
-  const env = cfg.builtin === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
-  return process.env[env]?.trim() || loadLlmConfig(root)?.defaults?.apiKey?.trim() || undefined;
+  return process.env[envFor(cfg)]?.trim() || loadLlmConfig(root)?.defaults?.apiKey?.trim() || undefined;
 }
 
 // ---- request building (pure) ----------------------------------------------
@@ -129,7 +134,11 @@ export function parseDecisionsResponse(
   } catch {
     throw new DecisionsError("response is not valid JSON");
   }
-  const rawAnswers = (parsed as { answers?: unknown })?.answers;
+  // typesafe's System One API keys answers by question id at the top
+  // level; the decisions APIs wrap them in `answers`
+  const wrapped = (parsed as { answers?: unknown })?.answers;
+  const topLevel = parsed && typeof parsed === "object" && [...keyMap.keys()].some((k) => k in (parsed as object));
+  const rawAnswers = wrapped ?? (topLevel ? parsed : undefined);
   if (!rawAnswers || typeof rawAnswers !== "object") throw new DecisionsError("response has no answers object");
   // envelope normalization: OpenAI returns an ARRAY of answers keyed by
   // `name`, OpenRouter an OBJECT keyed by question key — one lookup after
@@ -171,8 +180,7 @@ export async function decisionsClassify(
   };
   const apiKey = resolveApiKey(cfg, root);
   if (!apiKey) {
-    const env = cfg.builtin === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
-    run.error = `no api key (classifier.apiKey / ${env} / llm defaults)`;
+    run.error = `no api key (classifier.apiKey / ${envFor(cfg)} / llm defaults)`;
     run.durationMs = Date.now() - started;
     return run;
   }

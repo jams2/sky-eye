@@ -213,6 +213,19 @@ Separate from the LLM task above — a lightweight per-line decision-model pass:
 Everything else (`instructions`, `criteria`, `timeoutMs`, `fallback`,
 `debug`) is optional — see the schema above.
 
+To call typesafe's own API instead of going through OpenRouter, use the
+`typesafe` backend (`POST https://api.typesafe.ai/v1/systemone`):
+
+```jsonc
+{
+  "classifier": {
+    "builtin": "typesafe",
+    "model": "jev-1.14.0",       // optional; this is the default
+    "apiKey": "..."              // or TYPESAFE_API_KEY env, or defaults.apiKey
+  }
+}
+```
+
 ### What each LLM feature does
 
 - **narrate** — a short narrative paragraph per chapter, generated eagerly
