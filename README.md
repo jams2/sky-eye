@@ -39,6 +39,39 @@ Not inside a repo → sky-eye exits with an error and no browser is opened.
 All state lives in `.sky-eye/` inside the reviewed repo (session JSON,
 config, logs) — never in the sky-eye install.
 
+## Agent review loop
+
+For driving a review from an AI coding session (any harness that can run a
+shell), sky-eye has a small CLI loop: the agent — which knows *why* the
+change was made — authors the chapter narratives and attention marks, you
+review in the browser and submit, and the agent blocks until your comments
+come back:
+
+```sh
+sky-eye review start [--base <ref>]     # create the session, print a JSON chapter TOC
+sky-eye review narrate <id> --from <file|->   # bulk-write narratives + marks; opens the browser
+sky-eye review wait <id> [--timeout N] [--json]  # block until the human submits the review
+```
+
+- `start` ensures a server for this repo is running (probing the same port
+  range as `serve`, spawning one detached if needed) and does **not** open
+  the browser yet. Without `--base` it uses the repo's default base; stdout
+  is `{ sessionId, url, port, chapters: [...] }`. Re-running `start` on the
+  same base..head clears the previous review round.
+- `narrate` reads `{ "narratives": [{ "chapterId", "text" }], "marks"?:
+  [{ "chapterId", "marks": [{ "file", "side", "line", "mark" }] }] }` from
+  the given file (or stdin) and applies it as one atomic update, then opens
+  the browser at the session.
+- `wait` prints the session URL and re-prints it every ~30s, then blocks
+  until you click **Submit review**. Default waits forever; `--timeout N`
+  seconds exits with code 2 on timeout. Output is the submitted comments in
+  readable text (`--json` for machine-readable). An empty submit means the
+  review passed.
+
+Agent-written marks are appended (`markSource: "agent"`) and never silently
+discarded: chapters carrying them join the same confirm gate as edited
+narratives on rerun/rechunk.
+
 ## Configuration
 
 A ready-to-copy sample with all AI features enabled lives at
