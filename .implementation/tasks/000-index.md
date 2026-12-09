@@ -64,3 +64,20 @@ below is the current plan.
   authors narratives + marks from its own session context, human reviews in
   the browser, submit-review snapshot returned to the blocking agent
   (spec section + schema/API deltas; generic CLI, no MCP — decided)
+- `031` Emacs interface, slice 1 prototype — overview, generated chapter
+  files, stepping, annotation function variables (`docs/emacs.md`) —
+  **discarded**; kept as reference in `.implementation/prototypes/emacs-031/`
+  until 033 lands, then deleted
+- `032` `sky-eye analyze` stateless CLI + async Emacs client with its own
+  session store — **done**
+- `033` Emacs real-file chapter view: folded regions, ghost deletions, side
+  panel, annotation interface; generated file for deleted/binary slices —
+  **done** (the 031 prototype under `.implementation/prototypes/` can go once
+  the user has tried it)
+- `034` Publish Emacs comments to GitLab/GitHub as pending-review drafts
+  (reprioritised ahead of export; includes finding the PR/MR for the head) —
+  **built**; publish verified live on both forges, submit not yet (see plan)
+- `035` Emacs Markdown export for sharing with a human or agent
+- `036` PR discovery through `gh`/`glab` (`sky-eye-review-pullreq`) — **core
+  done** (starts a review on the forge's merge base..head); PR title/description
+  as `analyze` context still to do

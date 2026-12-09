@@ -21,3 +21,4 @@ the index is the lookup table, files are read on demand.
 - pierre-packages.md — gotcha (task 015): pierre `File` renders nothing when
   the file's language isn't preloaded; preload via `getSharedHighlighter` before render
 - agent-review.md — CLI-subprocess vs in-process server deadlock; mut() resolves {status}; spawn via bin wrapper; port probes need the root check
+- emacs.md — Emacs interface: hunk header shape, overlay view, annotate.el adapter, url.el and revert quirks, binary files absent from chapters
