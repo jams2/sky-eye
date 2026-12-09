@@ -182,14 +182,14 @@ export async function chaptersFromDiff(
   return chapters;
 }
 
-export async function createSession(
+// refs → stable ids + the session id they form (spec §9.1), nothing read or
+// written beyond the VCS CLI calls
+export async function resolveRange(
   root: string,
   kind: "git" | "jj",
   base: string,
   head: string,
-  baseLabel?: string,
-  headLabel?: string,
-): Promise<{ session: Session; created: boolean }> {
+): Promise<{ baseId: string; headId: string; id: string }> {
   validateRef(base);
   validateRef(head);
   const baseId = await resolveStableId(root, kind, base);
@@ -197,15 +197,22 @@ export async function createSession(
   const id = `${baseId}..${headId}`;
   if (!VALID_SESSION_ID.test(id))
     throw new ApiError(400, `cannot form a session id from ${base}..${head}`);
+  return { baseId, headId, id };
+}
 
-  const existing = readSession(root, id);
-  // pre-multi-file sessions (task 009 decision) count as absent — rebuild
-  if (existing && Array.isArray(existing.chapters) && existing.chapters.every((c) => Array.isArray((c as Chapter).files)))
-    return { session: existing, created: false }; // 200, no duplicate (U§1.5)
-
+// the fresh, chunked session for an already-resolved range — not stored.
+// `analyze` (spec §16b) prints this; createSession persists it.
+export async function buildSession(
+  root: string,
+  kind: "git" | "jj",
+  range: { baseId: string; headId: string; id: string },
+  baseLabel?: string,
+  headLabel?: string,
+): Promise<Session> {
+  const { baseId, headId, id } = range;
   const diffText = await buildDiff(root, kind, baseId, headId);
   const now = Date.now();
-  const session: Session = {
+  return {
     id,
     base: baseId,
     head: headId,
@@ -224,6 +231,24 @@ export async function createSession(
     chapters: await chaptersFromDiff(root, diffText, { base: baseId, head: headId }),
     comments: [],
   };
+}
+
+export async function createSession(
+  root: string,
+  kind: "git" | "jj",
+  base: string,
+  head: string,
+  baseLabel?: string,
+  headLabel?: string,
+): Promise<{ session: Session; created: boolean }> {
+  const range = await resolveRange(root, kind, base, head);
+
+  const existing = readSession(root, range.id);
+  // pre-multi-file sessions (task 009 decision) count as absent — rebuild
+  if (existing && Array.isArray(existing.chapters) && existing.chapters.every((c) => Array.isArray((c as Chapter).files)))
+    return { session: existing, created: false }; // 200, no duplicate (U§1.5)
+
+  const session = await buildSession(root, kind, range, baseLabel, headLabel);
   return { session: writeSession(root, session), created: true };
 }
 

@@ -851,6 +851,28 @@ under the reviewer because the agent is parked.
   merge (§14), untouched by comment writes after the snapshot, and the
   session-level `reviewed` flag (user reading progress) is unrelated.
 
+## 16b. Stateless analysis (`sky-eye analyze`, task 032)
+
+`sky-eye analyze --base <ref> --head <ref> [--skip-analysis]` builds the
+session for `base..head` exactly as `POST /api/sessions` would (refs resolved
+to stable ids, §9.1; diff built and chunked, §8/§8a) and runs the analysis
+pipeline (§16.2/§16.6/§16.7) unless `--skip-analysis` (rules marks only, as
+`analysis: "skip"` in §10). It is for clients that keep their own session
+store (the Emacs package, `docs/emacs.md`).
+
+- **stdout** carries only the session JSON (the `Session` of §9.3). Progress
+  (`progress <done>/<total>` after each chapter's narrative pass), warnings and
+  errors go to stderr; `console.log`/`console.info` are redirected to stderr for
+  the run so nothing can corrupt the JSON. Exit 1 with a one-line
+  `sky-eye: <message>` on failure.
+- **No server, no session file.** It starts no HTTP server, binds no port,
+  opens no browser, and neither reads nor writes `.sky-eye/<sessionId>.json`:
+  an existing session for the range is ignored and a fresh one is built.
+- **Ignore upkeep still runs** (§6), since the command can leave `.sky-eye/`
+  content behind (classifier logs, §16.5) and a client may store there.
+- `--context-file` (PR title/description as prompt context) is added by task
+  036.
+
 ## 17. Deep links (D§4, U§3.2)
 
 Pure frontend routing over session data; no endpoint:

@@ -7,6 +7,7 @@ import { upsertIgnoreFile } from "./ignore.ts";
 import { checkConfig } from "./check-config.ts";
 import { serve } from "./server.ts";
 import { reviewCommand } from "./review-cli.ts";
+import { analyzeCommand } from "./analyze-cli.ts";
 import {
   classifierRequest,
   loadClassifierConfig,
@@ -105,6 +106,13 @@ upsertIgnoreFile(
   ".dockerignore",
   fs.existsSync(path.join(root, ".dockerignore")),
 );
+
+// `sky-eye analyze`: stateless analysis, session JSON on stdout (§16b). Runs
+// after ignore upkeep (it may leave .sky-eye/ content behind) but never serves.
+if (process.argv[2] === "analyze") {
+  await analyzeCommand(process.argv.slice(3), root, kind);
+  process.exit(0);
+}
 
 // `sky-eye serve [--no-open]`: plain server, spawnable by the review CLI
 const noOpen = process.argv[2] === "serve" && process.argv.includes("--no-open");

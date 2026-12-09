@@ -237,6 +237,15 @@ To call typesafe's own API instead of going through OpenRouter, use the
 - **classifier** — a second per-line pass that can override rule marks
   (never narrative/LLM marks).
 
+### Analysing without a server
+
+```sh
+sky-eye analyze --base main --head HEAD [--skip-analysis]
+```
+
+Prints the analysed session JSON on stdout and exits: no server, no session
+file. Progress goes to stderr. Meant for other clients (see `docs/emacs.md`).
+
 ### Checking your config
 
 ```sh
