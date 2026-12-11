@@ -575,8 +575,14 @@ would be taken for this review's.")
   (when sky-eye-annotation-setup-function
     (funcall sky-eye-annotation-setup-function buffer)))
 
+(defun sky-eye--composing-p (buffer)
+  "Return non-nil when BUFFER is an annotation compose buffer."
+  (and (boundp 'annotate/-compose)
+       (buffer-local-value 'annotate/-compose buffer)))
+
 (defun sky-eye--code-window ()
   "Return the review's code window, leaving it the only non-side window.
+Windows showing an annotation compose buffer are kept.
 The first time, that is the selected window (or the first non-side one when
 the panel is selected); afterwards the same window is reused, even when the
 user has split the frame since, so the layout stays code | panel."
@@ -588,7 +594,8 @@ user has split the frame since, so the layout stays code | panel."
                                (window-list nil 'no-minibuf))
                      (get-largest-window))))))
     (dolist (w (window-list nil 'no-minibuf))
-      (unless (or (eq w win) (window-parameter w 'window-side))
+      (unless (or (eq w win) (window-parameter w 'window-side)
+                  (sky-eye--composing-p (window-buffer w)))
         (delete-window w)))
     (setq sky-eye--code-window win)))
 
