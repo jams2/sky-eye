@@ -177,5 +177,41 @@
             (should (equal (sort (hash-table-keys seen) #'string<) '("a" "b" "c")))))
       (delete-directory root t))))
 
+(ert-deftest sky-eye-publish-buffer-selects-toggles-and-refreshes ()
+  "Skipped comments start off, a toggle survives a redraw, and n/p step by comment."
+  (let* ((session `(:chapters ((:files ((:file "a.txt" :hunks
+                                         ((:oldStart 1 :newStart 1
+                                           ,@(sky-eye-test--hunk '(("add" nil 1 "x")))))))))))
+         (records '((:id "in" :file "a.txt" :line 1 :side new :text "placed")
+                    (:id "old" :file "a.txt" :line 1 :side new :text "again")
+                    (:id "out" :file "a.txt" :line 9 :side new :text "unplaced")))
+         (published (make-hash-table :test 'equal)))
+    (puthash "old" t published)
+    (cl-letf (((symbol-function 'sky-eye-forge--open-records) (lambda (&rest _) (cons records 0)))
+              ((symbol-function 'sky-eye-forge--published-ids) (lambda (_) published))
+              ((symbol-function 'sky-eye-forge--preflight)
+               (lambda (&rest _) (list :session session :target '(:project "g/p" :forge gitlab)
+                                       :number 3 :request '(:title "T") :ledger nil))))
+      (with-temp-buffer
+        (sky-eye-publish-mode)
+        (setq sky-eye-publish--root "/r" sky-eye-publish--sid "s"
+              sky-eye-publish--overrides (make-hash-table :test 'equal))
+        (sky-eye-publish-refresh)
+        (should (equal (plist-get sky-eye-publish--cands :reasons)
+                       '(("old" . elsewhere) ("out" . unplaced))))
+        (should (string-match-p "\\[x\\] a.txt:1\n.*placed" (buffer-string)))
+        (should (= (length sky-eye-publish--starts) 3))
+        (goto-char (nth 1 sky-eye-publish--starts))
+        (sky-eye-publish-toggle)
+        (should (sky-eye-publish--selected-p "old" (plist-get sky-eye-publish--cands :reasons)))
+        (sky-eye-publish-refresh)
+        (should (sky-eye-publish--selected-p "old" (plist-get sky-eye-publish--cands :reasons)))
+        (goto-char (point-min))
+        (sky-eye-publish-next)
+        (should (= (point) (car sky-eye-publish--starts)))
+        (sky-eye-publish-next)
+        (sky-eye-publish-previous)
+        (should (= (point) (car sky-eye-publish--starts)))))))
+
 (provide 'sky-eye-test)
 ;;; sky-eye-test.el ends here

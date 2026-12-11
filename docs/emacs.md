@@ -189,7 +189,8 @@ Annotations belong to files, not to a review, so a comment made during one revie
 still open when the next review of the same files is published. `sky-eye-publish`
 therefore skips comments already published from any review of the repository (read
 from every ledger) and comments whose lines are outside this review's diff; it says
-how many. A prefix argument includes both, the latter as general notes.
+how many. They are listed in the publish buffer (§8) under "Skipped" and can be
+switched on there; an outside-the-diff comment then goes up as a general note.
 
 Publishing resolves records against the review's own repository, not the repository
 of the annotated file, and drops any record whose file is not in it (it reports how
@@ -266,7 +267,15 @@ take. Comments become **drafts** in a pending review:
   `comments[]` (`path`, `line`, `side`, `start_line`, `start_side`, `body`) and
   the head `commit_id`.
 
-`sky-eye-publish` creates the drafts; nothing is visible to others until the
+`sky-eye-publish` first opens a publish buffer listing the comments to post
+(`file:line` and text, in diff order) instead of prompting. `d` toggles one in
+or out, `n`/`p` step between them, `RET` visits it, `g` re-reads the comments
+(keeping toggles), `C-c C-c` creates the drafts, `C-c C-s` creates them and goes
+on to submit, `C-c C-k`/`q` cancels. Comments published elsewhere or outside the
+diff sit in a "Skipped" section, off by default. The checks that refuse to
+publish run before the buffer opens and again on posting; posting also refuses,
+after refreshing, if the comments changed since the list was drawn. The drafts
+are created by `sky-eye-publish`; nothing is visible to others until the
 review is submitted, either in the web UI or with `sky-eye-submit`. Submitting
 asks for a summary (a commit-message-style buffer) and an action, as the forges'
 own dialogs do:

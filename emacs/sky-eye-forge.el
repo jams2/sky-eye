@@ -453,94 +453,304 @@ Signals when the review does not match the request."
     (or (plist-get u :username) (plist-get u :login)
         (error "Not logged in to %s" (plist-get target :host)))))
 
+(defvar sky-eye-publish--root)
+(defvar sky-eye-publish--sid)
+(defvar sky-eye-publish--overrides)
+
 ;;;###autoload
-(defun sky-eye-publish (&optional include-all)
-  "Post this review's open comments to its merge/pull request as drafts.
-Nothing becomes visible to others until the review is submitted, with
-`sky-eye-submit' or on the forge's own page.
+(defun sky-eye-publish ()
+  "Review this review's open comments, then post them as drafts on its MR/PR.
+Opens a buffer listing the comments; see `sky-eye-publish-mode'.  Nothing
+becomes visible to others until the review is submitted, with `sky-eye-submit'
+or on the forge's own page.
 
 Comments already published from any review of this repository, and comments
-on lines outside this review's diff, are skipped; they are usually left over
-from another review.  With prefix argument INCLUDE-ALL they are included
-\(a comment outside the diff goes up as a general note naming file:line)."
-  (interactive "P")
-  (pcase-let* ((`(,root ,sid) (sky-eye-forge--context))
-               (session (sky-eye--read-session root sid)))
+on lines outside this review's diff, are listed as skipped; they are usually
+left over from another review, and can be switched on in the buffer."
+  (interactive)
+  (pcase-let ((`(,root ,sid) (sky-eye-forge--context)))
+    (sky-eye-forge--preflight root sid)
+    (let ((buffer (get-buffer-create "*sky-eye publish*")))
+      (with-current-buffer buffer
+        (sky-eye-publish-mode)
+        (setq sky-eye-publish--root root
+              sky-eye-publish--sid sid
+              sky-eye-publish--overrides (make-hash-table :test 'equal))
+        (sky-eye-publish-refresh))
+      (pop-to-buffer buffer))))
+
+(defun sky-eye-forge--preflight (root sid)
+  "Check that review SID in ROOT can be published; return what publishing needs.
+Signals a `user-error' otherwise.  The plist has :session :target :number
+:request :refs and :ledger."
+  (let ((session (sky-eye--read-session root sid)))
     (sky-eye--check-head root session)
     (pcase-let* ((`(,target ,number ,request ,refs) (sky-eye-forge--locate root session))
-                 (ledger (sky-eye-forge--read-ledger root sid))
-                 (_ (when (and ledger (not (sky-eye-forge--same-request-p ledger target number)))
-                      (user-error "Published comments belong to another request; remove %s to start over"
-                                  (sky-eye-forge--ledger-file root sid))))
-                 (done (mapcar #'car (plist-get ledger :records)))
-                 (found (sky-eye-forge--open-records root sid))
-                 (published (sky-eye-forge--published-ids root))
-                 (fresh (seq-remove (lambda (r) (member (plist-get r :id) done))
-                                    (car found)))
-                 (elsewhere (seq-filter (lambda (r) (gethash (plist-get r :id) published)) fresh))
-                 (unplaced (seq-filter (lambda (r)
-                                         (and (not (memq r elsewhere))
-                                              (not (sky-eye-forge--record-info session r))))
-                                       fresh))
-                 (records (if include-all
-                              fresh
-                            (seq-remove (lambda (r) (or (memq r elsewhere) (memq r unplaced)))
-                                        fresh)))
-                 (glab (eq (plist-get target :forge) 'gitlab)))
+                 (ledger (sky-eye-forge--read-ledger root sid)))
+      (when (and ledger (not (sky-eye-forge--same-request-p ledger target number)))
+        (user-error "Published comments belong to another request; remove %s to start over"
+                    (sky-eye-forge--ledger-file root sid)))
       (when (plist-get ledger :submitted)
         (user-error "This review was already submitted to !%s" number))
-      (when (> (cdr found) 0)
-        (message "sky-eye: skipped %d comment%s on files that are not in this repository"
-                 (cdr found) (if (= (cdr found) 1) "" "s")))
-      (when (and (not include-all) (or elsewhere unplaced))
-        (message "sky-eye: skipped %d already published elsewhere and %d outside this diff (C-u to include)"
-                 (length elsewhere) (length unplaced)))
-      (unless records
-        (user-error "No new open comments to publish%s"
-                    (if (and (not include-all) (or elsewhere unplaced))
-                        "; C-u includes the skipped ones" "")))
-      (when (and (not glab) (plist-get ledger :review))
-        (user-error "A pending review already exists on #%s; submit or discard it first" number))
-      (when (and (not glab)
-                 (let ((me (sky-eye-forge--me root target)))
-                   (seq-some (lambda (rv) (and (equal (plist-get rv :state) "PENDING")
-                                               (equal (plist-get (plist-get rv :user) :login) me)))
-                             (sky-eye-forge--call
-                              root target "GET"
-                              (format "repos/%s/pulls/%s/reviews?per_page=100"
-                                      (plist-get target :project) number)))))
-        (user-error "A pending review by you already exists on #%s; submit or discard it first" number))
-      (unless (y-or-n-p (format "Post %d comment%s%s as drafts to %s %s %s%s (%s)? "
-                                (length records) (if (cdr records) "s" "")
-                                (if (and (not include-all) (or elsewhere unplaced))
-                                    (format " (skipping %d)" (+ (length elsewhere) (length unplaced)))
-                                  "")
-                                (plist-get target :host) (plist-get target :project)
-                                (if glab "!" "#") number
-                                (or (plist-get request :title) "")))
-        (user-error "Cancelled"))
-      (let* ((record-done
-              ;; after each draft, so a failure part-way cannot orphan one
-              (lambda (id remote)
-                (setq ledger (list :target target :number number
-                                   :records (append (plist-get ledger :records)
-                                                    (list (cons id remote)))
-                                   :review (plist-get ledger :review)
-                                   :extra (plist-get ledger :extra)))
-                (sky-eye-forge--write-ledger root sid ledger)))
-             (new (if glab
-                      (sky-eye-forge--publish-gitlab root target number session records refs
-                                                     record-done)
-                    (sky-eye-forge--publish-github root target number session records refs))))
-        (when (plist-get new :review)
-          (sky-eye-forge--write-ledger
-           root sid (list :target target :number number :records (plist-get new :records)
-                          :review (plist-get new :review) :extra (plist-get new :extra))))
-        (message "sky-eye: %d draft%s created on %s %s%s; nothing is visible to others yet"
-                 (length records) (if (cdr records) "s" "")
-                 (plist-get target :project) (if glab "!" "#") number)
-        (when (y-or-n-p "Submit the review now? ")
-          (sky-eye-submit))))))
+      (unless (eq (plist-get target :forge) 'gitlab)
+        (when (plist-get ledger :review)
+          (user-error "A pending review already exists on #%s; submit or discard it first" number))
+        (let ((me (sky-eye-forge--me root target)))
+          (when (seq-some (lambda (rv) (and (equal (plist-get rv :state) "PENDING")
+                                            (equal (plist-get (plist-get rv :user) :login) me)))
+                          (sky-eye-forge--call
+                           root target "GET"
+                           (format "repos/%s/pulls/%s/reviews?per_page=100"
+                                   (plist-get target :project) number)))
+            (user-error "A pending review by you already exists on #%s; submit or discard it first"
+                        number))))
+      (list :session session :target target :number number :request request
+            :refs refs :ledger ledger))))
+
+(defun sky-eye-forge--candidates (root sid session ledger)
+  "The open comments of review SID in ROOT not yet drafted, in diff order.
+Return a plist: :records, and :reasons, an alist of (ID . REASON) for the ones
+left out by default (REASON is `elsewhere' or `unplaced'); :foreign counts the
+comments on files outside ROOT, which are never listed."
+  (let* ((found (sky-eye-forge--open-records root sid))
+         (done (mapcar #'car (plist-get ledger :records)))
+         (published (sky-eye-forge--published-ids root))
+         (files (cl-loop for chapter in (plist-get session :chapters)
+                         append (mapcar (lambda (s) (plist-get s :file))
+                                        (plist-get chapter :files))))
+         (fresh (seq-remove (lambda (r) (member (plist-get r :id) done)) (car found)))
+         (rank (lambda (r) (or (seq-position files (plist-get r :file)) (length files)))))
+    (list :records (sort (copy-sequence fresh)
+                         (lambda (a b)
+                           (let ((ra (funcall rank a)) (rb (funcall rank b)))
+                             (if (= ra rb)
+                                 (< (or (plist-get a :line) 0) (or (plist-get b :line) 0))
+                               (< ra rb)))))
+          :reasons (delq nil
+                         (mapcar (lambda (r)
+                                   (cond ((gethash (plist-get r :id) published)
+                                          (cons (plist-get r :id) 'elsewhere))
+                                         ((not (sky-eye-forge--record-info session r))
+                                          (cons (plist-get r :id) 'unplaced))))
+                                 fresh))
+          :foreign (cdr found))))
+
+;;;; The publish buffer
+
+(defface sky-eye-publish-skipped '((t :inherit shadow))
+  "Face for comments left out of the publish list by default."
+  :group 'sky-eye)
+
+(defvar-local sky-eye-publish--root nil)
+(defvar-local sky-eye-publish--sid nil)
+(defvar-local sky-eye-publish--overrides nil
+  "Hash of comment id to t or `off': what the user chose against the default.")
+(defvar-local sky-eye-publish--shown nil
+  "The digest of the comments as last fetched; see `sky-eye-publish--digest'.")
+(defvar-local sky-eye-publish--starts nil "Buffer position of each entry's first line.")
+
+(defvar sky-eye-publish-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map special-mode-map)
+    (define-key map "n" #'sky-eye-publish-next)
+    (define-key map "p" #'sky-eye-publish-previous)
+    (define-key map "d" #'sky-eye-publish-toggle)
+    (define-key map (kbd "RET") #'sky-eye-publish-visit)
+    (define-key map "g" #'sky-eye-publish-refresh)
+    (define-key map (kbd "C-c C-c") #'sky-eye-publish-post)
+    (define-key map (kbd "C-c C-s") #'sky-eye-publish-post-and-submit)
+    (define-key map (kbd "C-c C-k") #'sky-eye-publish-cancel)
+    (define-key map "q" #'sky-eye-publish-cancel)
+    map))
+
+(define-derived-mode sky-eye-publish-mode special-mode "Sky-Eye-Publish"
+  "Review the comments about to be posted as drafts.
+
+\\{sky-eye-publish-mode-map}"
+  (setq header-line-format
+        " C-c C-c post  C-c C-s post+submit  d toggle  n/p move  RET visit  g refresh  q cancel"))
+
+(defun sky-eye-publish--selected-p (id reasons)
+  "Whether comment ID is to be posted, given the skip REASONS alist."
+  (pcase (gethash id sky-eye-publish--overrides)
+    ('t t)
+    ('off nil)
+    (_ (not (assoc id reasons)))))
+
+(defun sky-eye-publish--insert-entry (record reasons)
+  "Insert RECORD as an entry; REASONS gives the tag of a skipped one."
+  (let* ((id (plist-get record :id))
+         (reason (cdr (assoc id reasons)))
+         (start (point))
+         (line (plist-get record :line))
+         (end (plist-get record :end-line))
+         (body (replace-regexp-in-string "\n" "\n      " (sky-eye-forge--body record))))
+    (insert (format "[%s] %s:%s%s%s\n      %s\n\n"
+                    (if (sky-eye-publish--selected-p id reasons) "x" " ")
+                    (plist-get record :file)
+                    (if (eq (plist-get record :side) 'old) (format "-%s" line) line)
+                    (if (and end (not (equal end line))) (format "-%s" end) "")
+                    (pcase reason
+                      ('elsewhere "  (already published elsewhere)")
+                      ('unplaced "  (outside this diff)")
+                      (_ ""))
+                    body))
+    (put-text-property start (point) 'sky-eye-record record)
+    (when reason (add-face-text-property start (point) 'sky-eye-publish-skipped))
+    (push start sky-eye-publish--starts)))
+
+(defun sky-eye-publish--record-at-point ()
+  (or (get-text-property (point) 'sky-eye-record)
+      (user-error "No comment here")))
+
+(defvar-local sky-eye-publish--pre nil "The preflight result the buffer was drawn from.")
+(defvar-local sky-eye-publish--cands nil "The candidates the buffer was drawn from.")
+
+(defun sky-eye-publish-refresh ()
+  "Re-read the open comments and the ledger; keep toggles made so far."
+  (interactive)
+  (let ((pre (sky-eye-forge--preflight sky-eye-publish--root sky-eye-publish--sid)))
+    (setq sky-eye-publish--pre pre
+          sky-eye-publish--cands (sky-eye-forge--candidates
+                                  sky-eye-publish--root sky-eye-publish--sid
+                                  (plist-get pre :session) (plist-get pre :ledger))
+          sky-eye-publish--shown (sky-eye-publish--digest sky-eye-publish--cands))
+    (sky-eye-publish--draw)))
+
+(defun sky-eye-publish--digest (cands)
+  "The (ID . TEXT) of each of CANDS' records, to notice a change before posting."
+  (mapcar (lambda (r) (cons (plist-get r :id) (plist-get r :text)))
+          (plist-get cands :records)))
+
+(defun sky-eye-publish--draw ()
+  "Redraw the buffer from the last refresh, keeping point on its comment."
+  (let* ((inhibit-read-only t)
+         (pre sky-eye-publish--pre)
+         (target (plist-get pre :target))
+         (cands sky-eye-publish--cands)
+         (records (plist-get cands :records))
+         (reasons (plist-get cands :reasons))
+         (keep (plist-get (get-text-property (point) 'sky-eye-record) :id))
+         (main (seq-remove (lambda (r) (assoc (plist-get r :id) reasons)) records))
+         (skipped (seq-filter (lambda (r) (assoc (plist-get r :id) reasons)) records)))
+    (erase-buffer)
+    (setq sky-eye-publish--starts nil)
+    (insert (propertize (format "Draft comments for %s %s%s (%s)\n"
+                                (plist-get target :project)
+                                (if (eq (plist-get target :forge) 'gitlab) "!" "#")
+                                (plist-get pre :number)
+                                (or (plist-get (plist-get pre :request) :title) ""))
+                        'face 'bold))
+    (when (> (plist-get cands :foreign) 0)
+      (insert (format "%d comment%s on files outside this repository not listed\n"
+                      (plist-get cands :foreign) (if (= 1 (plist-get cands :foreign)) "" "s"))))
+    (insert "\n")
+    (unless records (insert "No new open comments.\n"))
+    (dolist (r main) (sky-eye-publish--insert-entry r reasons))
+    (when skipped
+      (insert (propertize "Skipped (d to include)\n\n" 'face 'bold))
+      (dolist (r skipped) (sky-eye-publish--insert-entry r reasons)))
+    (setq sky-eye-publish--starts (nreverse sky-eye-publish--starts))
+    (goto-char (or (and keep
+                        (cl-loop for s in sky-eye-publish--starts
+                                 when (equal (plist-get (get-text-property s 'sky-eye-record) :id)
+                                             keep)
+                                 return s))
+                   (car sky-eye-publish--starts)
+                   (point-min)))))
+
+(defun sky-eye-publish-next ()
+  "Move to the next comment."
+  (interactive)
+  (let ((s (seq-find (lambda (s) (> s (point))) sky-eye-publish--starts)))
+    (if s (goto-char s) (user-error "Last comment"))))
+
+(defun sky-eye-publish-previous ()
+  "Move to the previous comment."
+  (interactive)
+  (let ((s (car (last (seq-filter (lambda (s) (< s (point))) sky-eye-publish--starts)))))
+    (if s (goto-char s) (user-error "First comment"))))
+
+(defun sky-eye-publish-toggle ()
+  "Include or leave out the comment at point."
+  (interactive)
+  (let* ((id (plist-get (sky-eye-publish--record-at-point) :id))
+         (current (save-excursion
+                    (goto-char (cl-loop for s in sky-eye-publish--starts
+                                        when (<= s (point)) maximize s))
+                    (looking-at-p "\\[x\\]"))))
+    (puthash id (if current 'off t) sky-eye-publish--overrides)
+    (sky-eye-publish--draw)))
+
+(defun sky-eye-publish-visit ()
+  "Show the comment at point in its file."
+  (interactive)
+  (let ((r (sky-eye-publish--record-at-point)))
+    (sky-eye--goto-entry (cons (expand-file-name (plist-get r :file) sky-eye-publish--root)
+                               (plist-get r :line)))))
+
+(defun sky-eye-publish-cancel ()
+  "Close the publish buffer without posting."
+  (interactive)
+  (quit-window t))
+
+(defun sky-eye-publish--post (then-submit)
+  "Post the selected comments as drafts; with THEN-SUBMIT, go on to submit."
+  (let* ((root sky-eye-publish--root)
+         (sid sky-eye-publish--sid)
+         (pre (sky-eye-forge--preflight root sid))
+         (cands (sky-eye-forge--candidates root sid (plist-get pre :session)
+                                           (plist-get pre :ledger)))
+         (shown (sky-eye-publish--digest cands)))
+    (unless (equal shown sky-eye-publish--shown)
+      (sky-eye-publish-refresh)
+      (user-error "The comments changed; check the refreshed list and post again"))
+    (let ((records (seq-filter (lambda (r) (sky-eye-publish--selected-p
+                                            (plist-get r :id) (plist-get cands :reasons)))
+                               (plist-get cands :records))))
+      (unless records (user-error "No comments selected"))
+      (sky-eye-forge--post-drafts root sid pre records)
+      (quit-window t)
+      (when then-submit (sky-eye-submit)))))
+
+(defun sky-eye-publish-post ()
+  "Post the selected comments as drafts, leaving the review unsubmitted."
+  (interactive)
+  (sky-eye-publish--post nil))
+
+(defun sky-eye-publish-post-and-submit ()
+  "Post the selected comments as drafts, then submit the review."
+  (interactive)
+  (sky-eye-publish--post t))
+
+(defun sky-eye-forge--post-drafts (root sid pre records)
+  "Create a draft on the forge for each of RECORDS; PRE is from `--preflight'."
+  (let* ((session (plist-get pre :session))
+         (target (plist-get pre :target))
+         (number (plist-get pre :number))
+         (refs (plist-get pre :refs))
+         (ledger (plist-get pre :ledger))
+         (glab (eq (plist-get target :forge) 'gitlab))
+         (record-done
+          ;; after each draft, so a failure part-way cannot orphan one
+          (lambda (id remote)
+            (setq ledger (list :target target :number number
+                               :records (append (plist-get ledger :records)
+                                                (list (cons id remote)))
+                               :review (plist-get ledger :review)
+                               :extra (plist-get ledger :extra)))
+            (sky-eye-forge--write-ledger root sid ledger)))
+         (new (if glab
+                  (sky-eye-forge--publish-gitlab root target number session records refs
+                                                 record-done)
+                (sky-eye-forge--publish-github root target number session records refs))))
+    (when (plist-get new :review)
+      (sky-eye-forge--write-ledger
+       root sid (list :target target :number number :records (plist-get new :records)
+                      :review (plist-get new :review) :extra (plist-get new :extra))))
+    (message "sky-eye: %d draft%s created on %s %s%s; nothing is visible to others yet"
+             (length records) (if (cdr records) "s" "")
+             (plist-get target :project) (if glab "!" "#") number)))
 
 (defun sky-eye-forge--publish-gitlab (root target number session records refs record-done)
   "Create a draft note per record, calling RECORD-DONE with (ID DRAFT-ID) for each.
