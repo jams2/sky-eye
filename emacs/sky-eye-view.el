@@ -181,10 +181,12 @@ and `scroll-up-command'.  The rest of a long block is behind a summary line;
       (setq next (1+ (cdr r))))))
 
 (defun sky-eye-view--ghost-line (d)
-  (propertize (concat "-" (cdr d) "\n") 'face '(:inherit diff-removed :extend t)))
+  (concat (sky-eye-view--margin "-")
+          (propertize (concat (cdr d) "\n") 'face '(:inherit diff-removed :extend t))))
 
 (defun sky-eye-view--ghost-text (deleted)
-  "The text drawn for the deleted lines DELETED, capped at the option."
+  "The text drawn for the deleted lines DELETED, capped at the option.
+Each line carries its own `-' margin marker."
   (let* ((cap sky-eye-view-max-ghost-lines)
          (shown (if (and cap (> (length deleted) cap)) (seq-take deleted cap) deleted))
          (hidden (- (length deleted) (length shown))))
@@ -212,12 +214,21 @@ and `scroll-up-command'.  The rest of a long block is behind a summary line;
       (special-mode))
     (pop-to-buffer buffer)))
 
+(defun sky-eye-view--line-margin (line added)
+  "The margin string for buffer line LINE, given the ADDED line numbers."
+  (let ((mark (cdr (assq line sky-eye-view--marks))))
+    (sky-eye-view--margin
+     (concat (if (memq line added) "+" " ")
+             (if mark (sky-eye-view--glyph mark) " ")))))
+
 (defun sky-eye-view--draw ()
   "Draw `sky-eye-view--plan' as overlays."
   (let* ((plan sky-eye-view--plan)
          (last (sky-eye-view--last-line))
          (added (plist-get plan :added))
-         (lines (seq-uniq (sort (append added (mapcar #'car sky-eye-view--marks)) #'<))))
+         (lines (seq-uniq (sort (append added (mapcar #'car sky-eye-view--marks)) #'<)))
+         (shown-ghosts (unless sky-eye-view--deleted-hidden
+                         (mapcar #'car (plist-get plan :ghosts)))))
     (dolist (line lines)
       (when (<= line last)
         (let ((mark (cdr (assq line sky-eye-view--marks))))
@@ -225,10 +236,12 @@ and `scroll-up-command'.  The rest of a long block is behind a summary line;
            (sky-eye-view--bol line) (sky-eye-view--bol (1+ line))
            'face (when (and sky-eye-view-highlight-additions (memq line added))
                    '(:inherit diff-added :extend t))
+           ;; a margin string binds to the first screen line at its position,
+           ;; which would be the first ghost line above this one: the ghost
+           ;; overlay draws this line's margin after its own text instead
            'before-string
-           (sky-eye-view--margin
-            (concat (if (memq line added) "+" " ")
-                    (if mark (sky-eye-view--glyph mark) " ")))))))
+           (unless (memq line shown-ghosts)
+             (sky-eye-view--line-margin line added))))))
     (pcase-dolist (`(,anchor . ,deleted) (plist-get plan :ghosts))
       (let* ((pos (sky-eye-view--bol anchor))
              ;; past the last line of a file with no trailing newline
@@ -241,7 +254,9 @@ and `scroll-up-command'.  The rest of a long block is behind a summary line;
          ;; hidden blocks keep the overlay (and its property) so `C-c C-d' and
          ;; the deleted-line picker still find the lines
          'before-string (unless sky-eye-view--deleted-hidden
-                          (concat lead (sky-eye-view--ghost-text deleted))))))
+                          (concat lead (sky-eye-view--ghost-text deleted)
+                         (when (<= anchor last)
+                           (sky-eye-view--line-margin anchor added)))))))
     (when sky-eye-view--folded
       (sky-eye-view--draw-folds (plist-get plan :ranges) last))))
 
